@@ -16,6 +16,7 @@
 
 
 import('plugins.generic.xmlConverter.classes.JATS');
+import('plugins.generic.xmlConverter.classes.GalleyProofFile');
 import('lib.pkp.classes.form.Form');
 
 class TextureArticleGalleyForm extends Form
@@ -109,27 +110,35 @@ class TextureArticleGalleyForm extends Form
             $files_dir . $sourceFile->getData('path'),
             $files_dir . $submissionDir . DIRECTORY_SEPARATOR . uniqid() . '.xml'
         );
-        $newSubmissionFile = $submissionFileDao->newDataObject();
-        $newSubmissionFile->setAllData(
-            [
-                'fileId' => $newFileId,
-                'assocType' => $sourceFile->getData('assocType'),
-                'assocId' => $sourceFile->getData('assocId'),
-                'fileStage' => SUBMISSION_FILE_PROOF,
-                'mimetype' => $sourceFile->getData('mimetype'),
-                'locale' => $sourceFile->getData('locale'),
-                'genreId' => $sourceFile->getData('genreId'),
-                #'name' => $sourceFile->getData('name'),
-                'submissionId' => $this->getSubmission()->getId()
-            ]
-        );
-        $newSubmissionFile = Services::get('submissionFile')->add($newSubmissionFile, $request);
+        // Galley first, so the proof file can point back to it (as core OJS does).
         $articleGalley = $articleGalleyDao->newDataObject();
         $articleGalley->setData('publicationId', $this->_publication->getId());
         $articleGalley->setLabel($this->getData('label'));
         $articleGalley->setLocale($this->getData('galleyLocale'));
-        $articleGalley->setFileId($newSubmissionFile->getData('id'));
-        Services::get('galley')->add($articleGalley, $request);
+        $articleGalley = Services::get('galley')->add($articleGalley, $request);
+
+        $user = $request->getUser();
+        $newSubmissionFile = $submissionFileDao->newDataObject();
+        $newSubmissionFile->setAllData(GalleyProofFile::data(
+            [
+                'assocType' => $sourceFile->getData('assocType'),
+                'assocId' => $sourceFile->getData('assocId'),
+                'mimetype' => $sourceFile->getData('mimetype'),
+                'locale' => $sourceFile->getData('locale'),
+                'genreId' => $sourceFile->getData('genreId'),
+            ],
+            (int) $newFileId,
+            (int) $this->getSubmission()->getId(),
+            (int) $articleGalley->getId(),
+            $user ? (int) $user->getId() : null
+        ));
+        $newSubmissionFile = Services::get('submissionFile')->add($newSubmissionFile, $request);
+
+        $articleGalley = Services::get('galley')->edit(
+            $articleGalley,
+            ['submissionFileId' => $newSubmissionFile->getData('id')],
+            $request
+        );
 
 
         // Get dependent files of the XML source file
