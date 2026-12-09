@@ -138,30 +138,36 @@ class CreateGalley
         $tmpFile = tempnam(sys_get_temp_dir(), 'texture-update-xml');
         file_put_contents($tmpFile, $origDocument->saveXML());
         $newFileId = Services::get('file')->add($tmpFile, $files_dir . $submissionDir . DIRECTORY_SEPARATOR . uniqid() . '.xml');
-        $newSubmissionFile = Repo::submissionFile()->newDataObject();
-        $newSubmissionFile->setAllData(
-            [
-                'fileId' => $newFileId,
-                'assocType' => $sourceFile->getData('assocType'),
-                'assocId' => $sourceFile->getData('assocId'),
-                'fileStage' => SubmissionFile::SUBMISSION_FILE_PROOF,
-                'mimetype' => $sourceFile->getData('mimetype'),
-                'locale' => $sourceFile->getData('locale'),
-                'genreId' => $sourceFile->getData('genreId'),
-                // 'name' => $sourceFile->getData('name'),
-                'submissionId' => $this->submission->getId()
-            ]
-        );
-        $newSubmissionFileId = Repo::submissionFile()->add($newSubmissionFile);
-        $newSubmissionFile = Repo::submissionFile()->get($newSubmissionFileId);
         unlink($tmpFile);
 
+        // Galley first, so the proof file can point back to it (as core OJS does).
         $articleGalley = Repo::galley()->newDataObject();
         $articleGalley->setData('publicationId', $this->publication->getId());
         $articleGalley->setLabel($this->fields['label']);
         $articleGalley->setLocale($this->fields['galleyLocale']);
-        $articleGalley->setData('submissionFileId', $newSubmissionFile->getId());
-        Repo::galley()->add($articleGalley);
+        $galleyId = Repo::galley()->add($articleGalley);
+
+        $user = $request->getUser();
+        $newSubmissionFile = Repo::submissionFile()->newDataObject();
+        $newSubmissionFile->setAllData(GalleyProofFile::data(
+            [
+                'assocType' => $sourceFile->getData('assocType'),
+                'assocId' => $sourceFile->getData('assocId'),
+                'mimetype' => $sourceFile->getData('mimetype'),
+                'locale' => $sourceFile->getData('locale'),
+                'genreId' => $sourceFile->getData('genreId'),
+            ],
+            (int) $newFileId,
+            (int) $this->submission->getId(),
+            $galleyId,
+            $user ? (int) $user->getId() : null
+        ));
+        $newSubmissionFileId = Repo::submissionFile()->add($newSubmissionFile);
+        $newSubmissionFile = Repo::submissionFile()->get($newSubmissionFileId);
+
+        $articleGalley = Repo::galley()->get($galleyId);
+        Repo::galley()->edit($articleGalley, ['submissionFileId' => $newSubmissionFile->getId()]);
+        $articleGalley = Repo::galley()->get($galleyId);
 
         // Get dependent files of the XML source file
         $dependentFiles = Repo::submissionFile()->getCollector()
